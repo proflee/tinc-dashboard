@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Local runtime data and logs
+logs/
+*.log
+*.pid
+
+# Local machine configuration (use config.example.json)
+config.json
+
+# Build outputs
+build/
+dist/
+*.spec.bak

@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="tinc-token" content="__TOKEN__">
+  <meta name="refresh-ms" content="__REFRESH_MS__">
+  <meta name="default-net" content="__DEFAULT_NET__">
+  <title>tinc 控制台</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+  <script src="/static/onboard.js" defer></script>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true"><span></span></div>
+      <div class="brand-text">
+        <h1>tinc 控制台</h1>
+        <p>本机仪表盘 · <span id="net-label">example_vpn</span></p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <label class="select-wrap">
+        <span>网络</span>
+        <select id="net-select" aria-label="选择 VPN 网络"></select>
+      </label>
+      <div class="updated">更新于 <span id="updated-at">--:--:--</span></div>
+      <span id="paused-tag" class="pill warn hidden">已暂停在线/流量更新</span>
+      <button id="refresh-btn" class="btn btn-ghost" type="button">刷新</button>
+      <button id="pause-btn" class="btn btn-ghost" type="button">暂停刷新</button>
+      <button id="export-btn" class="btn btn-ghost" type="button" title="导出当前网络的完整状态 JSON">导出 JSON</button>
+      <button id="theme-btn" class="btn btn-ghost" type="button" title="切换浅色 / 深色主题">深色模式</button>
+    </div>
+  </header>
+
+  <div id="conn-banner" class="banner hidden" role="status"></div>
+
+  <section class="hero card">
+    <div class="hero-left">
+      <span id="health-dot" class="status-dot big stopped"></span>
+      <div>
+        <div class="hero-title" id="health-label">读取中…</div>
+        <div class="hero-sub" id="health-sub">正在获取 tinc 状态</div>
+      </div>
+    </div>
+    <div class="hero-right">
+      <button id="btn-start" class="btn btn-primary" type="button" disabled>启动 VPN</button>
+      <button id="btn-restart" class="btn btn-warn" type="button" disabled>重启</button>
+      <button id="btn-stop" class="btn btn-danger" type="button" disabled>停止 VPN</button>
+    </div>
+  </section>
+
+  <div id="admin-note" class="note hidden">
+    当前后端未以管理员权限运行：可以查看状态，但无法启停 VPN 或加入 VPN。请双击 <code>TincDashboard.exe</code> 并在 UAC 提示中选择“是”，或以管理员身份运行 <code>start-dashboard.ps1</code>。
+  </div>
+  <div id="action-toast" class="toast hidden" role="alert"></div>
+
+  <main class="grid">
+    <article class="card span-12" id="heartbeat-card">
+      <div class="card-head">
+        <h2>节点心跳</h2>
+        <span class="pill idle" id="heartbeat-pill">等待检查</span>
+      </div>
+      <dl class="kv compact status-list heartbeat-grid">
+        <div><dt>上次检查</dt><dd id="hb-last">—</dd></div>
+        <div><dt>下次检查</dt><dd id="hb-next">—</dd></div>
+        <div><dt>检查周期</dt><dd id="hb-interval">—</dd></div>
+        <div><dt>与主机连接</dt><dd id="hb-conn">—</dd></div>
+        <div><dt>自动处理</dt><dd id="hb-auto">—</dd></div>
+        <div><dt>最近处理</dt><dd id="hb-last-action">—</dd></div>
+      </dl>
+      <div id="hb-detail" class="inline-note">后台定期检查本机与主机连接，独立于页面暂停刷新；仅在确认断线后执行有冷却与次数限制的自动处理。</div>
+    </article>
+
+    <article class="card span-12 collapsed" id="onboard-card">
+      <div class="card-head">
+        <h2>节点入网</h2>
+        <div class="card-head-right">
+          <span class="pill muted-pill">一次性凭证 · 仅本机控制台</span>
+          <button id="onboard-toggle" class="btn btn-ghost btn-sm" type="button" aria-expanded="false" aria-controls="onboard-body">▸ 展开节点入网</button>
+        </div>
+      </div>
+      <div id="onboard-body" class="collapse-body hidden">
+        <div class="onboard-grid">
+        <section class="onboard-col" id="invite-col">
+          <div class="onboard-col-head">
+            <h3>生成入网凭证</h3>
+            <span class="pill idle" id="invite-pill">未生成</span>
+          </div>
+          <p class="onboard-hint">通过 SSH 登录 Linux hub 生成一次性入网 URL。默认有效期 3 小时，由 hub 的 <code>InvitationExpire</code> 控制。</p>
+          <form id="invite-form" autocomplete="off" novalidate>
+            <div class="form-grid cols-3">
+              <label class="field"><span>VPN 网络</span><select id="invite-net" class="input"></select></label>
+              <label class="field"><span>hub 地址</span><input id="invite-host" class="input" type="text" spellcheck="false" placeholder="例如 203.0.113.10"></label>
+              <label class="field"><span>SSH 端口</span><input id="invite-port" class="input" type="number" min="1" max="65535" step="1" value="22"></label>
+            </div>
+            <div class="form-grid cols-2">
+              <label class="field"><span>SSH 用户名</span><input id="invite-user" class="input" type="text" spellcheck="false" placeholder="root"></label>
+              <div class="field"><span>登录方式</span>
+                <div class="seg" role="radiogroup" aria-label="SSH 登录方式">
+                  <label><input type="radio" name="invite-auth" value="password" checked> 密码</label>
+                  <label><input type="radio" name="invite-auth" value="key"> 私钥文件</label>
+                </div>
+              </div>
+            </div>
+            <div id="invite-password-row" class="form-grid cols-2">
+              <label class="field"><span>SSH 密码</span><input id="invite-password" class="input" type="password" autocomplete="new-password" placeholder="仅用于本次连接，不保存、不记录"></label>
+            </div>
+            <div id="invite-key-row" class="form-grid cols-2 hidden">
+              <label class="field"><span>私钥文件（可留空）</span><input id="invite-key-path" class="input" type="text" spellcheck="false" placeholder="留空自动尝试本机默认私钥（%USERPROFILE%\.ssh 下的 id_ed25519 / id_ecdsa / id_rsa）"></label>
+              <label class="field"><span>私钥口令（可选）</span><input id="invite-passphrase" class="input" type="password" autocomplete="new-password" placeholder="无口令留空，不保存"></label>
+            </div>
+            <div class="form-grid cols-3">
+              <label class="field"><span>节点名（可选）</span><input id="invite-node" class="input" type="text" maxlength="32" spellcheck="false" placeholder="留空自动生成，如 win_a1b2c3"></label>
+              <label class="field"><span>节点 IP（可选）</span><input id="invite-ip" class="input" type="text" inputmode="decimal" maxlength="15" spellcheck="false" placeholder="留空自动分配"></label>
+              <label class="field"><span>有效期（小时）</span><input id="invite-expire" class="input" type="number" min="0.1" max="24" step="0.1" value="3"></label>
+            </div>
+            <div class="onboard-note warn">有效期是 hub 的全局配置项，修改会影响该网络所有未使用的邀请；需要变更时会在 hub 上执行 <code>tinc set</code> 与 <code>tinc reload</code>。节点名只能包含字母、数字、下划线（最长 32 位）；节点名与节点 IP 留空时自动生成/分配，指定 IP 需在 VPN 网段内且不能是网关、网络地址、广播地址或已占用地址，生成后均随凭证固定。</div>
+            <div class="form-actions">
+              <button id="invite-submit" class="btn btn-primary" type="submit">生成入网凭证</button>
+              <button id="invite-reset" class="btn btn-ghost" type="button">清空凭证与密码</button>
+            </div>
+          </form>
+          <div id="invite-hostkey" class="result-box warn hidden" role="alert">
+            <div class="result-head"><strong>首次连接：请确认 hub 的 SSH 主机密钥</strong></div>
+            <dl class="kv compact">
+              <div><dt>目标</dt><dd id="hostkey-target">—</dd></div>
+              <div><dt>密钥类型</dt><dd id="hostkey-type">—</dd></div>
+              <div><dt>SHA256 指纹</dt><dd id="hostkey-fp" class="mono break">—</dd></div>
+              <div><dt>MD5 指纹</dt><dd id="hostkey-md5" class="mono break">—</dd></div>
+            </dl>
+            <div class="onboard-note warn">请通过独立可信渠道核对上述指纹，确认这台主机确实是你的 hub 后再信任。信任后仅把该公钥保存到本机 <code>logs\ssh_known_hosts</code>，之后密钥变化会被拒绝。</div>
+            <div class="form-actions">
+              <button id="invite-trust" class="btn btn-primary btn-sm" type="button">信任并继续</button>
+              <button id="invite-untrust" class="btn btn-ghost btn-sm" type="button">取消</button>
+            </div>
+          </div>
+          <div id="invite-error" class="result-box error hidden" role="alert"></div>
+          <div id="invite-result" class="result-box ok hidden">
+            <div class="result-head">
+              <strong>入网凭证已生成</strong>
+              <span id="invite-result-meta" class="muted small"></span>
+            </div>
+            <textarea id="invite-url" class="url-box mono" rows="3" readonly spellcheck="false" aria-label="一次性入网 URL"></textarea>
+            <div class="form-actions">
+              <button id="invite-copy" class="btn btn-primary btn-sm" type="button">复制 URL</button>
+              <button id="invite-clear" class="btn btn-ghost btn-sm" type="button">清除显示</button>
+              <span id="invite-copy-note" class="muted small"></span>
+            </div>
+            <div class="onboard-note warn">此 URL 是只能使用一次的高价值入网凭证：请通过可信渠道交给目标电脑，不要粘贴到聊天群、文档或日志。凭证不会写入本控制台的配置和日志。</div>
+          </div>
+        </section>
+
+        <section class="onboard-col" id="join-col">
+          <div class="onboard-col-head">
+            <h3>在这台电脑加入 VPN</h3>
+            <span class="pill idle" id="join-pill">读取中…</span>
+          </div>
+          <p class="onboard-hint">在这台 Windows 上粘贴入网 URL，由本 exe 调用本机已安装的 tinc 加入网络并注册服务。需要管理员权限；不会覆盖已有配置或服务。</p>
+          <dl class="kv compact status-list">
+            <div><dt>管理员权限</dt><dd id="join-st-admin">—</dd></div>
+            <div><dt>tinc</dt><dd id="join-st-tinc">—</dd></div>
+            <div><dt>TAP 网卡</dt><dd id="join-st-tap">—</dd></div>
+            <div><dt>本机配置</dt><dd id="join-st-config">—</dd></div>
+          </dl>
+          <form id="join-form" autocomplete="off" novalidate>
+            <div class="form-grid cols-2">
+              <label class="field"><span>目标 VPN 网络</span><select id="join-net" class="input"></select></label>
+              <label class="field"><span>tinc 目录（可选）</span><input id="join-tinc-dir" class="input" type="text" spellcheck="false" autocomplete="off" placeholder="自动探测；仅接受管理员专用的本机目录"></label>
+            </div>
+            <label class="field"><span>入网 URL</span><textarea id="join-url" class="input join-url mono" rows="2" spellcheck="false" autocomplete="off" placeholder="粘贴 host:port/... 格式的一次性入网凭证"></textarea></label>
+            <div id="join-disabled-note" class="onboard-note hidden"></div>
+            <div class="form-actions">
+              <button id="join-submit" class="btn btn-primary" type="submit" disabled>在这台电脑加入 VPN</button>
+              <button id="join-clear" class="btn btn-ghost" type="button">清空 URL</button>
+            </div>
+          </form>
+          <div id="join-error" class="result-box error hidden" role="alert"></div>
+          <div id="join-result" class="result-box ok hidden"></div>
+          <div class="onboard-note">加入流程使用本机 <code>tinc join</code> 为新设备单独生成密钥，不复制其他节点的私钥。请先在本机手动安装 tinc 与 TAP 驱动；若已有同名配置或 <code>tinc.&lt;net&gt;</code> 服务，本次不会覆盖。程序只执行位于管理员专用目录（仅 SYSTEM / Administrators 可写）中的 tinc.exe 与 tincd.exe。</div>
+        </section>
+        </div>
+      </div>
+    </article>
+
+    <article class="card span-4">
+      <div class="card-head"><h2>运行状态</h2><span class="pill" id="svc-pill">—</span></div>
+      <dl class="kv">
+        <div><dt>Windows 服务</dt><dd id="svc-name">—</dd></div>
+        <div><dt>运行状态</dt><dd id="svc-state">—</dd></div>
+        <div><dt>启动类型</dt><dd id="svc-start">—</dd></div>
+        <div><dt>进程 PID</dt><dd id="svc-pid">—</dd></div>
+        <div><dt>tinc 版本</dt><dd id="tinc-version">—</dd></div>
+        <div><dt>TAP 驱动</dt><dd id="tap-driver">—</dd></div>
+      </dl>
+      <div id="tap-note" class="inline-note hidden"></div>
+    </article>
+
+    <article class="card span-4">
+      <div class="card-head"><h2>网络与网关</h2><span class="pill" id="nic-pill">—</span></div>
+      <dl class="kv">
+        <div><dt>虚拟网卡</dt><dd id="nic-name">—</dd></div>
+        <div><dt>链路状态</dt><dd id="nic-status">—</dd></div>
+        <div><dt>IPv4 地址</dt><dd id="nic-ip">—</dd></div>
+        <div><dt>网关</dt><dd id="gw-ip">—</dd></div>
+        <div><dt>Ping 结果</dt><dd id="gw-ping">—</dd></div>
+        <div><dt>丢包 / 平均延迟</dt><dd id="gw-stats">—</dd></div>
+      </dl>
+    </article>
+
+    <article class="card span-4">
+      <div class="card-head"><h2>健康检查</h2><span class="pill" id="check-pill">—</span></div>
+      <ul id="checks" class="checklist"></ul>
+    </article>
+
+    <article class="card span-12">
+      <div class="card-head"><h2>在线设备</h2><span class="pill" id="devices-pill">—</span></div>
+      <div class="card-tools">
+        <input id="device-search" class="input" type="search" placeholder="搜索节点 / VPN 地址 / 连接地址" aria-label="搜索节点" autocomplete="off">
+        <label class="inline-field">状态
+          <select id="device-status" class="mini-select" aria-label="按在线状态筛选">
+            <option value="all">全部</option>
+            <option value="online">在线</option>
+            <option value="offline">离线</option>
+          </select>
+        </label>
+        <span id="device-filter-note" class="muted small"></span>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th><button type="button" class="sort-btn" data-sort="name">节点<span class="sort-mark">↕</span></button></th>
+              <th>VPN 地址</th>
+              <th>连接地址</th>
+              <th>路径</th>
+              <th><button type="button" class="sort-btn" data-sort="rtt">RTT<span class="sort-mark">↕</span></button></th>
+              <th><button type="button" class="sort-btn" data-sort="traffic">收发<span class="sort-mark">↕</span></button></th>
+              <th><button type="button" class="sort-btn" data-sort="status">状态<span class="sort-mark">↕</span></button></th>
+            </tr>
+          </thead>
+          <tbody id="devices-body">
+            <tr><td colspan="7" class="muted">加载中…</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div id="tinc-error" class="inline-note warn hidden"></div>
+    </article>
+
+    <article class="card span-8">
+      <div class="card-head"><h2>流量趋势</h2><span class="pill" id="traffic-pill">—</span></div>
+      <div class="traffic-body">
+        <div class="traffic-stats">
+          <div class="stat">
+            <div class="stat-label"><i class="legend-dot rx"></i>下行速率</div>
+            <div class="stat-value" id="traffic-rx-rate">—</div>
+            <div class="stat-sub">来自在线节点</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label"><i class="legend-dot tx"></i>上行速率</div>
+            <div class="stat-value" id="traffic-tx-rate">—</div>
+            <div class="stat-sub">发往在线节点</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">累计收发</div>
+            <div class="stat-value stat-total" id="traffic-total">—</div>
+            <div class="stat-sub">节点计数器合计</div>
+          </div>
+        </div>
+        <div class="trend-wrap">
+          <canvas id="traffic-canvas" class="trend-canvas" aria-label="流量趋势图"></canvas>
+          <div class="traffic-legend">
+            <span><i class="legend-dot rx"></i>下行（接收）</span>
+            <span><i class="legend-dot tx"></i>上行（发送）</span>
+            <span id="traffic-note" class="muted small">在线对端节点计数器 · 含低频网关探测 · 最多 60 点</span>
+          </div>
+        </div>
+      </div>
+    </article>
+
+    <article class="card span-4">
+      <div class="card-head"><h2>路由表</h2><span class="pill" id="route-pill">—</span></div>
+      <div class="table-wrap short">
+        <table class="data-table compact">
+          <thead><tr><th>目标网段</th><th>下一跳</th><th>Metric</th></tr></thead>
+          <tbody id="routes-body"></tbody>
+        </table>
+      </div>
+    </article>
+
+    <article class="card span-12">
+      <div class="card-head"><h2>tinc 连接与握手</h2><span class="pill" id="conn-pill">—</span></div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr><th>节点</th><th>对端地址</th><th>端口</th><th>Options</th><th>Socket</th><th>Status</th><th>握手 / 加密</th><th>RTT / PMTU</th></tr>
+          </thead>
+          <tbody id="conns-body">
+            <tr><td colspan="8" class="muted">加载中…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </article>
+
+    <article class="card span-12 collapsed" id="log-card">
+      <div class="card-head">
+        <h2>最近日志与事件</h2>
+        <div class="card-head-right">
+          <span class="pill" id="logfile-pill">—</span>
+          <button id="log-toggle" class="btn btn-ghost btn-sm" type="button" aria-expanded="false" aria-controls="log-body">▸ 展开日志</button>
+        </div>
+      </div>
+      <div id="log-body" class="collapse-body hidden">
+        <div id="logfile-path" class="inline-note">—</div>
+        <div class="card-tools">
+          <input id="log-filter" class="input" type="search" placeholder="过滤日志关键字（节点名、error、Ready…）" aria-label="过滤日志" autocomplete="off">
+          <label class="check-inline"><input type="checkbox" id="log-errors-only"> 仅看异常</label>
+          <span id="log-filter-note" class="muted small"></span>
+        </div>
+        <div id="tinc-log" class="logview"><div class="muted">加载中…</div></div>
+      </div>
+    </article>
+
+    <article class="card span-12">
+      <div class="card-head"><h2>控制台操作记录</h2><span class="pill muted-pill">仅本机</span></div>
+      <ul id="logs-list" class="log-list"><li class="muted">暂无操作记录</li></ul>
+    </article>
+  </main>
+
+  <footer class="footer">仅监听 127.0.0.1 · 控制操作需要管理员后端与页面令牌</footer>
+</div>
+</body>
+</html>

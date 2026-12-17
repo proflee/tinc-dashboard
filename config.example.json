@@ -1,0 +1,21 @@
+{
+  "host": "127.0.0.1",
+  "port": 8787,
+  "refresh_interval_ms": 3000,
+  "ping_interval_seconds": 30,
+  "tinc_dir": "C:\\Program Files\\tinc",
+  "default_net": "example_vpn",
+  "heartbeat_interval_seconds": 300,
+  "heartbeat_auto_recover": true,
+  "networks": {
+    "example_vpn": {
+      "label": "example_vpn",
+      "service": "tinc.example_vpn",
+      "interface": "tinc_vpn",
+      "expected_ip": "10.0.0.2",
+      "expected_prefix": 24,
+      "expected_subnet": "10.0.0.0/24",
+      "gateway": "10.0.0.1"
+    }
+  }
+}
