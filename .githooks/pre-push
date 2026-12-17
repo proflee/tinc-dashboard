@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+ROOT=$(git rev-parse --show-toplevel)
+if command -v python >/dev/null 2>&1; then
+  exec python "$ROOT/.githooks/secret_guard.py" pre-push
+elif command -v py >/dev/null 2>&1; then
+  exec py -3 "$ROOT/.githooks/secret_guard.py" pre-push
+fi
+echo "secret-guard: 未找到 Python，无法执行防泄露检查" >&2
+exit 1

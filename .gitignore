@@ -9,10 +9,41 @@ logs/
 *.log
 *.pid
 
-# Local machine configuration (use config.example.json)
+# Local machine configuration and VPN/network secrets (use config.example.json)
 config.json
+config.local.json
+config.*.local.json
+.env
+.env.*
+onboard-allocations
+invitations/
+onboard-pending/
 
-# Build outputs
+# Keys and credentials
+*.priv
+*.pem
+*.key
+*.p12
+*.pfx
+*_key
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
+id_ecdsa
+id_ecdsa.*
+known_hosts
+authorized_keys
+
+# Logs and runtime state
+logs/
+*.log
+*.pid
+
+# Build outputs and binaries (may embed local config)
 build/
 dist/
+release/
 *.spec.bak
+*.exe
+*.dll
