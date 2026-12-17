@@ -9,6 +9,8 @@ import sys
 import threading
 import time
 
+from winsec import detect_tinc_dir
+
 FROZEN = bool(getattr(sys, 'frozen', False))
 RESOURCE_DIR = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
 APP_DIR = os.path.dirname(sys.executable) if FROZEN else os.path.dirname(os.path.abspath(__file__))
@@ -73,6 +75,8 @@ def _as_list(value):
 
 
 def _tinc_dump(tinc_dir, net, what):
+    if not tinc_dir:
+        return False, '', '未找到 tinc.exe/tincd.exe（请安装 tinc 或在 config.json 配置 tinc_dir）'
     tinc = os.path.join(tinc_dir, 'tinc.exe')
     code, out, err = _run([tinc, '-n', net, 'dump', what], timeout=6, cwd=tinc_dir)
     if code != 0:
@@ -105,6 +109,8 @@ def _probe_network(net_cfg, do_ping=True):
 
 
 def get_tinc_version(tinc_dir):
+    if not tinc_dir:
+        return {'short': '', 'full': ''}
     with _version_lock:
         if tinc_dir in _version_cache:
             return _version_cache[tinc_dir]
@@ -330,7 +336,7 @@ def collect_status(net_id, config):
     if net_id not in nets:
         raise KeyError(net_id)
     net_cfg = nets[net_id]
-    tinc_dir = config.get('tinc_dir', r'D:\Program Files\tinc')
+    tinc_dir = detect_tinc_dir(config)
     errors = []
 
     with _tinc_lock:
@@ -554,7 +560,7 @@ def collect_local_status(net_id, config, heartbeat_snapshot=None):
     if net_id not in nets:
         raise KeyError(net_id)
     net_cfg = nets[net_id]
-    tinc_dir = config.get('tinc_dir', r'D:\Program Files\tinc')
+    tinc_dir = detect_tinc_dir(config)
     errors = []
 
     probe, probe_err = _probe_network(net_cfg, do_ping=False)

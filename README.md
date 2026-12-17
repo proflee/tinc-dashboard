@@ -157,10 +157,11 @@
 | `appsettings.py` | 版本号、端口校验、端口占用检查与 `config.json` 端口保存 |
 | `server.py` | 本地 HTTP 服务、`/api/status`、`/api/export`、`/api/control`、`/api/logs`、`/api/settings`、`/api/settings/restart`，只绑定 `127.0.0.1` |
 | `collector.py` | 调用 `tinc.exe dump ...` 与 `collect_net.ps1`，生成状态 JSON；维护流量采样历史与 30 秒 ping 结果缓存 |
+| `winsec.py` | 共享的 tinc 目录自动探测与 ACL 安全校验（自动探测跳过普通用户可写的目录，供 `collector.py` 与 `onboard.py` 复用） |
 | `collect_net.ps1` | 单次 PowerShell 采集：服务状态、网卡/IP/路由、网关 ping、是否管理员（使用 .NET/注册表接口，支持 `-SkipPing`） |
 | `control.py` | 服务启停白名单逻辑（仅允许配置中的 `tinc.<net>` 的 start/stop/restart） |
 | `onboard.py` | hub SSH 探测与邀请生成（paramiko，TOFU 主机密钥确认、分配记录持久化、安装/校验 `invitation-accepted` hook、为兼容模式新节点生成独立 RSA 密钥）、本机 `tinc join` 与密钥材料注入/清理、配置/服务/ACL 处理 |
-| `config.json` | 监听地址/端口、刷新间隔、ping 缓存间隔、tinc 目录、网络列表、服务名、接口名、期望 IP/网段/网关；可选 `heartbeat_interval_seconds`（默认 300，小于 30 会回退为 300）、`heartbeat_auto_recover`（默认 true）及网络级 `heartbeat_enabled`（默认仅 `default_net` 启用自动处理）；可选 `onboarding` 配置块（hub 默认地址/端口/用户/网络、默认有效期秒数、IP 池范围） |
+| `config.json` | 监听地址/端口、刷新间隔、ping 缓存间隔、网络列表、服务名、接口名、期望 IP/网段/网关；`tinc_dir` 可选，省略或留空时自动探测 `ProgramFiles` 等环境变量目录、C–F 盘 `Program Files\tinc` / `tinc` 与 PATH 中的 `tinc.exe` / `tincd.exe`，也可手动指定实际路径；可选 `heartbeat_interval_seconds`（默认 300，小于 30 会回退为 300）、`heartbeat_auto_recover`（默认 true）及网络级 `heartbeat_enabled`（默认仅 `default_net` 启用自动处理）；可选 `onboarding` 配置块（hub 默认地址/端口/用户/网络、默认有效期秒数、IP 池范围） |
 | `static/` | 前端页面（原生 HTML/CSS/JS，无外部 CDN 依赖；`onboard.js` 负责入网交互） |
 | `start-dashboard.bat` / `start-dashboard.ps1` | 一键以管理员启动后端并打开浏览器 |
 | `run-server.ps1` | 后台启动后端（隐藏窗口，日志写入 `logs/server.out.log`、`logs/server.err.log`、`logs/server.pid`） |
@@ -207,6 +208,7 @@
 - **如何查看 tinc VPN 在线节点、流量和握手状态？** 打开控制台首页即可查看运行状态、健康检查、在线设备、流量趋势、路由表、tinc 连接与握手、日志和节点心跳。
 - **如何生成 tinc 邀请码并让另一台 Windows 加入？** 在“节点入网 → 生成入网凭证”中填写 hub 的 SSH 信息后生成一次性入网链接；另一台已安装 tinc 与 TAP 驱动的 Windows 在“在这台电脑加入 VPN”粘贴链接即可完成加入。
 - **控制台会暴露到局域网或公网吗？** 不会，HTTP 服务强制只监听 `127.0.0.1`；端口可在页面底部“控制台访问设置”中修改（默认 8787），保存后会提示是否立即重启生效。
+- **需要手动填写 tinc 安装目录吗？** 不需要。`config.json` 中的 `tinc_dir` 可省略或留空，程序会自动探测 `ProgramFiles` 等环境变量目录、C–F 盘 `Program Files\tinc` / `tinc` 以及 PATH 中的 `tinc.exe` / `tincd.exe`；自动探测只接受仅管理员/SYSTEM 可写的目录（避免普通用户替换可执行文件），也可在 `config.json` 中手动指定 `tinc_dir`。
 - **支持哪些 tinc 版本？** 面向 Windows 上的 tinc 1.1pre 系列；自动入网需要 Linux hub 的 tinc 支持 `invite` / `reload`（如 1.1pre17 或更新版本），详见“节点入网”和“已知限制”。
 
 ## 已知限制

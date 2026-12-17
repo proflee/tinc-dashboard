@@ -19,6 +19,7 @@ import time
 import paramiko
 
 import collector
+import winsec
 from control import is_admin
 
 DEFAULT_HUB_HOST = ''
@@ -33,12 +34,6 @@ INVITATION_URL_RE = re.compile(
     r'^(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9][A-Za-z0-9._-]*):(\d{1,5})/([A-Za-z0-9_-]{48})$')
 URL_IN_TEXT_RE = re.compile(r'[A-Za-z0-9._\-\[\]:]+:\d+/[A-Za-z0-9_=-]{16,}')
 TOKEN_IN_TEXT_RE = re.compile(r'(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{48}(?![A-Za-z0-9_-])')
-WRITE_ACE_MASK = 0x2 | 0x4 | 0x10 | 0x40 | 0x100 | 0x10000 | 0x40000 | 0x80000 | 0x10000000 | 0x40000000
-TRUSTED_ACL_SIDS = {
-    'S-1-5-18',  # NT AUTHORITY\SYSTEM
-    'S-1-5-32-544',  # BUILTIN\Administrators
-    'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464',  # TrustedInstaller
-}
 NODE_RE = re.compile(r'^[A-Za-z0-9_]{1,32}$')
 NET_RE = re.compile(r'^[A-Za-z0-9_]{1,32}$')
 HOST_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:-]{0,254}$')
@@ -100,15 +95,7 @@ def redact(text, limit=1200):
 
 
 def _is_local_windows_path(path):
-    p = str(path or '').strip().strip('"')
-    if not p or any(ord(ch) < 32 for ch in p):
-        return False
-    if p.startswith('\\\\') or p.startswith('//'):
-        return False
-    drive, rest = os.path.splitdrive(p)
-    if not drive or not rest or not os.path.isabs(p):
-        return False
-    return True
+    return winsec.is_local_windows_path(path)
 
 
 def _int_or(value, default):
@@ -187,49 +174,7 @@ def _network_meta(config, net):
 
 
 def detect_tinc_dir(config, override=''):
-    def valid(path):
-        if not path:
-            return ''
-        try:
-            raw = str(path).strip().strip('"')
-            if not _is_local_windows_path(raw):
-                return ''
-            p = os.path.abspath(os.path.expanduser(raw))
-        except Exception:
-            return ''
-        if (os.path.isfile(os.path.join(p, 'tinc.exe')) and
-                os.path.isfile(os.path.join(p, 'tincd.exe'))):
-            return p
-        return ''
-
-    v = valid(override)
-    if v:
-        return v
-    v = valid(config.get('tinc_dir') if isinstance(config, dict) else '')
-    if v:
-        return v
-    candidates = []
-    for env_name in ('ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432'):
-        base = os.environ.get(env_name)
-        if base:
-            candidates.append(os.path.join(base, 'tinc'))
-    for drive in ('C', 'D', 'E', 'F'):
-        candidates.append('%s:\\Program Files\\tinc' % drive)
-        candidates.append('%s:\\tinc' % drive)
-    for exe_name in ('tinc.exe', 'tincd.exe'):
-        found = shutil.which(exe_name)
-        if found:
-            candidates.append(os.path.dirname(found))
-    seen = set()
-    for c in candidates:
-        key = os.path.normcase(os.path.abspath(c))
-        if key in seen:
-            continue
-        seen.add(key)
-        v = valid(c)
-        if v:
-            return v
-    return ''
+    return winsec.detect_tinc_dir(config, override, require_safe_auto=False)
 
 
 def _run_ps(script, timeout=25, env_extra=None):
@@ -253,80 +198,7 @@ def _run_ps(script, timeout=25, env_extra=None):
 
 def _path_tree_admin_only(tinc_dir):
     """Check that tinc_dir and its exe files cannot be modified by non-admin users."""
-    if not _is_local_windows_path(tinc_dir):
-        return False, '不是本机绝对路径'
-    script = (
-        "$ErrorActionPreference='Stop'; "
-        "$root = $env:TINC_ACL_DIR; "
-        "$targets = @($root); "
-        "foreach ($f in @(Get-ChildItem -LiteralPath $root -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\\.(exe|dll)$' })) { $targets += [string]$f.FullName }; "
-        "$out = @(); "
-        "$cur = ''; try { $cur = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value } catch {}; "
-        "$out += [pscustomobject]@{ kind='me'; sid=$cur }; "
-        "foreach ($t in $targets) { "
-        "  if (-not (Test-Path -LiteralPath $t)) { continue }; "
-        "  $acl = Get-Acl -LiteralPath $t; "
-        "  $ownerSid = ''; try { $ownerSid = ([System.Security.Principal.NTAccount]$acl.Owner).Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { $ownerSid = [string]$acl.Owner }; "
-        "  $rules = @(); "
-        "  foreach ($r in $acl.Access) { "
-        "    $sid = ''; try { $sid = $r.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { $sid = [string]$r.IdentityReference }; "
-        "    $rules += [pscustomobject]@{ sid=$sid; type=[string]$r.AccessControlType; rights=[long]$r.FileSystemRights; propagation=[int]$r.PropagationFlags } "
-        "  }; "
-        "  $out += [pscustomobject]@{ kind='path'; path=[string]$t; owner=$ownerSid; rules=$rules } "
-        "}; "
-        "$out | ConvertTo-Json -Depth 6 -Compress"
-    )
-    code, out, err = _run_ps(script, timeout=20, env_extra={'TINC_ACL_DIR': tinc_dir})
-    if code != 0 or not out:
-        return False, '无法检查目录权限：' + redact(err or out or ('exit %s' % code), limit=200)
-    try:
-        data = json.loads(out)
-    except Exception:
-        return False, '无法解析目录权限信息'
-    if not isinstance(data, list):
-        data = [data]
-    trusted = set(TRUSTED_ACL_SIDS)
-    entries = []
-    for item in data:
-        if not isinstance(item, dict):
-            continue
-        if item.get('kind') == 'me' and item.get('sid'):
-            trusted.add(str(item['sid']))
-        elif item.get('kind') == 'path':
-            entries.append(item)
-    checked = set()
-    for e in entries:
-        try:
-            checked.add(os.path.normcase(os.path.abspath(str(e.get('path') or ''))))
-        except Exception:
-            pass
-    for req in (tinc_dir, os.path.join(tinc_dir, 'tinc.exe'), os.path.join(tinc_dir, 'tincd.exe')):
-        if os.path.normcase(os.path.abspath(req)) not in checked:
-            return False, '缺少 tinc.exe/tincd.exe 或无法读取其权限'
-    for e in entries:
-        name = str(e.get('path') or '') or tinc_dir
-        owner = str(e.get('owner') or '')
-        if owner not in trusted:
-            return False, '%s 的所有者不是受信任的管理员或 SYSTEM' % name
-        rules = e.get('rules') or []
-        if isinstance(rules, dict):
-            rules = [rules]
-        for rule in rules:
-            if not isinstance(rule, dict) or str(rule.get('type')) != 'Allow':
-                continue
-            try:
-                rights = int(rule.get('rights') or 0)
-                propagation = int(rule.get('propagation') or 0)
-            except Exception:
-                continue
-            if propagation & 2:  # InheritOnly ACE not effective on this object
-                continue
-            if (rights & WRITE_ACE_MASK) == 0:
-                continue
-            sid = str(rule.get('sid') or '')
-            if sid not in trusted:
-                return False, '%s 向非管理员主体（%s）授予了写权限' % (name, sid)
-    return True, ''
+    return winsec.path_tree_admin_only(tinc_dir)
 
 
 def _tap_inventory():
