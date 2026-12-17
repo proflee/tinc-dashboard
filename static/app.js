@@ -153,7 +153,7 @@
     }
     var label = (data.config && data.config.label) ? data.config.label : state.net;
     $('net-label').textContent = label;
-    document.title = 'tinc 控制台 · ' + label;
+    document.title = 'tinc控制台win版 · ' + label;
   }
 
   function renderHealth(data) {

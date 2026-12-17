@@ -4,7 +4,7 @@ import json
 import os
 import socket
 
-APP_VERSION = '0.2.0'
+APP_VERSION = '0.2.1'
 DEFAULT_PORT = 8787
 MIN_PORT = 1
 MAX_PORT = 65535
