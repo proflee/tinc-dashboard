@@ -1,6 +1,6 @@
 # tinc 控制台（本机版）
 
-一个只监听 `127.0.0.1:8787` 的本地网页仪表盘，用于查看当前配置的 tinc 网络（如 `example_vpn`）的运行状态、路由/网关健康、在线设备与连接握手、流量趋势和日志，启停 Windows 服务 `tinc.<net>`，并支持在控制台通过 SSH 登录 Linux hub 生成一次性入网凭证，以及在本机使用该凭证加入 tinc VPN。
+一个只监听 `127.0.0.1`（端口可配置，默认 8787）的本地网页仪表盘，用于查看当前配置的 tinc 网络（如 `example_vpn`）的运行状态、路由/网关健康、在线设备与连接握手、流量趋势和日志，启停 Windows 服务 `tinc.<net>`，并支持在控制台通过 SSH 登录 Linux hub 生成一次性入网凭证，以及在本机使用该凭证加入 tinc VPN。
 
 它要解决的核心问题很简单：**以前给 tinc 加一台设备，要在 hub 和 Windows 上手工折腾配置、密钥和 IP；现在只需要一个邀请码。** 在能 SSH 登录 hub 的电脑上点一下“生成入网凭证”，把得到的一次性入网链接带到已安装 tinc 与 TAP 驱动的 Windows 电脑上粘贴、点击加入，节点名、IP、密钥、hosts、配置、服务以及目录权限都由工具自动处理。
 
@@ -31,12 +31,20 @@
 
 ## 快速开始
 
-1. 独立 exe 版：直接双击 `TincDashboard.exe`，UAC 提示点“是”（程序会自动请求管理员权限并打开 `http://127.0.0.1:8787/`）。测试或自动化可用参数 `--no-elevate --no-open`；`--no-open` 只启动后端不打开浏览器。
-2. 源码版：双击 `start-dashboard.bat`（会弹出 UAC，请点“是”），浏览器会自动打开 `http://127.0.0.1:8787/`；源码版生成邀请功能需要 `paramiko`（`py -3 -m pip install paramiko`），独立 exe 已内置依赖。
+1. 独立 exe 版：直接双击 `TincDashboard.exe`，UAC 提示点“是”（程序会自动请求管理员权限并按配置端口打开页面，默认 `http://127.0.0.1:8787/`，端口可在页面“控制台访问设置”中修改）。测试或自动化可用参数 `--no-elevate --no-open`；`--no-open` 只启动后端不打开浏览器。
+2. 源码版：双击 `start-dashboard.bat`（会弹出 UAC，请点“是”），浏览器会按 `config.json` 中的端口自动打开页面（默认 `http://127.0.0.1:8787/`）；源码版生成邀请功能需要 `paramiko`（`py -3 -m pip install paramiko`），独立 exe 已内置依赖。
 3. 或在 PowerShell 中运行：`powershell -NoProfile -ExecutionPolicy Bypass -File .\start-dashboard.ps1`。
 4. 可选的日志“开机自启”：以管理员身份运行 `install-task.ps1`，注册计划任务 `TincDashboard`（当前用户登录时以最高权限启动后端）。
 
 后端必须拥有管理员权限，页面上的“启动 / 停止 / 重启”按钮才能操作 Windows 服务；非管理员也可查看只读状态。
+
+## 网页端口设置
+
+- 控制台默认监听 `127.0.0.1:8787`，端口不是固定的：可在页面底部的“控制台访问设置”中修改为 1–65535 的任意端口，保存时会先检查新端口是否可用，并写回 `config.json` 的 `port` 字段（其余配置保持不变）。
+- 保存新端口后不会立即切换：页面会提示“需要重启控制台才能生效”，并提供“立即重启生效 / 稍后”两个选择。点击“立即重启生效”后，程序会先用新配置启动新进程并确认新端口可访问，再退出旧进程，页面随后自动跳转到新地址；如果新进程启动失败或超时，会保留旧端口继续服务并提示错误。
+- 选择“稍后”或直接关闭页面时，新端口会在下次重启程序（或系统重启后重新启动）时生效；重新打开页面时若发现配置端口与当前运行端口不一致，会再次提示重启。也可手动修改 `config.json` 的 `port` 后重启程序。
+- 源码启动脚本 `run-server.ps1` 与 `start-dashboard.ps1` 会读取 `config.json` 中的端口；`port` 只影响本机回环监听端口，不会改变“只监听 127.0.0.1”的限制。
+- 页面“控制台访问设置”卡片和页脚会显示当前版本号。
 
 ## 页面内容
 
@@ -51,6 +59,7 @@
 - tinc 连接与握手：对端地址/端口、Options、Socket、Status、握手/加密状态、cipher/digest/MAC、RTT/PMTU。
 - 最近日志与事件：读取服务 `--logfile` 日志尾部（最新在上），支持关键字过滤与“仅看异常”；整块可折叠（默认折叠，折叠时仍显示行数，点击“展开日志 / 收起日志”切换，选择会记住）。
 - 控制台操作记录：`logs/actions.log` 最近的操作结果。
+- 控制台访问设置：页面底部可修改网页监听端口并查看当前运行端口与版本；保存后提示是否立即重启使新端口生效。
 - 节点入网：默认折叠，点击标题栏的“展开节点入网 / 收起节点入网”切换，展开状态会记住；包含“生成入网凭证”与“在这台电脑加入 VPN”两个区域。
 
 ## 节点入网（生成凭证 / 另一台 Windows 加入）
@@ -90,7 +99,7 @@
 
 - 每台设备通过 tinc 原生 `join` 在本机独立生成 Ed25519 密钥；兼容模式需要的 RSA 密钥也按节点在 hub 临时目录中单独新生成（每节点一对），不复用、不复制现有节点私钥。该 RSA 私钥只存在于权限 600 的 hub 邀请文件并经加密邀请载荷传输，加入端写入 `rsa_key.priv` 后立即清理 host 标记块与 `invitation-data`；缺少密钥材料或检测到残留时程序会删除新配置目录并拒绝继续。
 - SSH 密码、私钥口令只在本次请求内存与页面输入框中使用，不写入配置、日志或浏览器存储；请求成功、终态失败或取消指纹时会清空密码/口令字段。私钥路径只接受本机绝对路径，拒绝 UNC 网络共享路径（避免管理员进程访问远程共享或泄露凭据）。HTTP 控制台仍只监听 `127.0.0.1`，不新增公网注册/邀请接口。
-- 所有入网 POST 接口要求页面令牌、同源 `Origin` 与 `Content-Type: application/json`，请求体上限 16 KB；所有 GET/POST 还校验 `Host` 必须是 `127.0.0.1:8787` / `localhost:8787` / `[::1]:8787` 之一，并拒绝非回环绑定。错误信息与日志会脱敏完整/截断的入网 URL 与 48 位邀请令牌。
+- 所有入网 POST 接口要求页面令牌、同源 `Origin` 与 `Content-Type: application/json`，请求体上限 16 KB；所有 GET/POST 还校验 `Host` 必须匹配当前监听端口对应的回环地址（`127.0.0.1:<port>` / `localhost:<port>` / `[::1]:<port>`），并拒绝非回环绑定。错误信息与日志会脱敏完整/截断的入网 URL 与 48 位邀请令牌。
 - 加入端会验证 `tinc` 安装目录及 `tinc.exe`/`tincd.exe` 仅由管理员/SYSTEM/当前提权账号可写，且所有者受信任；否则拒绝执行（防止普通本地用户通过可写目录替换程序或读取私钥）。加入后网络配置目录 ACL 自动收紧为仅 SYSTEM 与 Administrators 完全控制。
 - hub 侧 `onboard-allocations` 权限 600，`invitations/` 目录 700、邀请文件 600，`onboard-pending/` 目录 700、待处理公钥 600，`invitation-accepted` hook 权限 700（内容固定且同名冲突不覆盖）；SSH 主机密钥首次连接必须由用户核对指纹后保存到 `logs/ssh_known_hosts`，之后密钥变化会被拒绝。
 - 入网 URL 视为一次性高价值凭证：只能成功使用一次；请通过可信渠道发送，勿粘贴到聊天群、文档或日志，也不要截图带 URL 的界面。hub 侧 `tinc invite` 默认会清理超过 1 周的旧邀请文件；如怀疑泄露，可删除 hub 上 `invitations/` 中对应节点的邀请文件立即作废该 URL。
@@ -129,7 +138,8 @@
 
 | 文件 | 作用 |
 | --- | --- |
-| `server.py` | 本地 HTTP 服务、`/api/status`、`/api/export`、`/api/control`、`/api/logs`，只绑定 `127.0.0.1` |
+| `appsettings.py` | 版本号、端口校验、端口占用检查与 `config.json` 端口保存 |
+| `server.py` | 本地 HTTP 服务、`/api/status`、`/api/export`、`/api/control`、`/api/logs`、`/api/settings`、`/api/settings/restart`，只绑定 `127.0.0.1` |
 | `collector.py` | 调用 `tinc.exe dump ...` 与 `collect_net.ps1`，生成状态 JSON；维护流量采样历史与 30 秒 ping 结果缓存 |
 | `collect_net.ps1` | 单次 PowerShell 采集：服务状态、网卡/IP/路由、网关 ping、是否管理员（使用 .NET/注册表接口，支持 `-SkipPing`） |
 | `control.py` | 服务启停白名单逻辑（仅允许配置中的 `tinc.<net>` 的 start/stop/restart） |
@@ -145,7 +155,7 @@
 - HTTP 服务强制只绑定回环地址（`127.0.0.1`；配置为非回环地址时拒绝启动），不提供局域网访问；所有请求校验 `Host` 白名单，防御 DNS rebinding。页面返回强 CSP、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、`Cross-Origin-Resource-Policy: same-origin` 与 `Cache-Control: no-store`。
 - 控制接口 `POST /api/control` 校验页面内嵌令牌（`X-Tinc-Token`）、`Origin` 与 `Content-Type: application/json`，不发送 CORS 头，其他网页无法跨站调用。
 - 后端只接受配置白名单中的网络与 `start / stop / restart` 动作，通过 Windows 服务控制实现，不执行任意命令。
-- 只读接口 `GET /api/status` 与 `GET /api/export` 仅在本机回环地址可访问，不要求令牌；导出接口带 `Content-Disposition: attachment` 便于浏览器下载状态快照。
+- 只读接口 `GET /api/status`、`GET /api/export`、`GET /api/settings` 与 `GET /api/logs` 仅在本机回环地址可访问，不要求令牌；导出接口带 `Content-Disposition: attachment` 便于浏览器下载状态快照。`POST /api/settings` 与 `POST /api/settings/restart` 和其他写接口一样校验页面令牌、`Origin` 与 `Content-Type`。
 - 入网接口 `POST /api/onboard/invite` 与 `POST /api/onboard/join` 同样校验页面令牌与 `Origin`，不发送 CORS 头；单次请求体上限 16 KB。SSH 主机密钥首次连接必须由用户核对指纹后才保存到本机 `logs/ssh_known_hosts`。
 - 入网 URL、SSH 密码与私钥口令不写入 `config.json`、`logs/actions.log`、状态/导出 JSON 或 localStorage；日志只记录动作摘要（节点/IP/结果）。
 - 多个网络共用同一虚拟网卡且网段重叠时：启动某网络时若检测到其他 `tinc.*` 服务在运行，会拒绝并提示先停止。
@@ -156,7 +166,10 @@
 - `GET /api/status?net=example_vpn`：完整状态 JSON（含 `traffic` 流量采样与 `ping.age_seconds`）。
 - `GET /api/export?net=example_vpn`：下载当前网络的完整状态 JSON 快照（`attachment`）。
 - `POST /api/control`：Body `{"net":"example_vpn","action":"start|stop|restart"}`，需 `X-Tinc-Token` 头。
-- `GET /api/logs`：最近 20 条操作记录（含 `invite` / `join` 动作，消息已脱敏）。
+- `GET /api/logs`：最近 20 条操作记录（含 `invite` / `join` / `settings` 动作，消息已脱敏）。
+- `GET /api/settings`：返回 `version`、`current_port`（当前运行端口）、`configured_port`（`config.json` 中配置端口）、`restart_required` 与访问 URL。
+- `POST /api/settings`：Body `{"port":8080}`；校验 1–65535 与端口是否可用后写回 `config.json`，返回 `restart_required`，不会自动重启；需 `X-Tinc-Token` 头。
+- `POST /api/settings/restart`：Body `{}`；当 `configured_port` 与 `current_port` 不同时，在新端口启动新进程并确认 `/api/settings` 可访问后退出旧进程，失败时保留旧服务并返回错误；需 `X-Tinc-Token` 头。
 - `GET /api/onboard/info`：只读返回本机管理员状态、tinc 目录/版本、`tinc_dir_safe`（目录及 exe/dll 是否受管理员保护）、TAP 网卡、配置是否存在、hub 默认值与网络列表。
 - `POST /api/onboard/invite`：Body 含 `host/port/user/auth/password|key_path/passphrase/net/node/expire_hours`（首次确认主机密钥时附 `trust_fingerprint`），返回一次性 `url`、`node`、`ip` 等；需 `X-Tinc-Token` 头。
 - `POST /api/onboard/join`：Body 含 `url`、`net`、可选 `tinc_dir`，在本机加入 VPN 并注册服务；需 `X-Tinc-Token` 头。失败 `code` 含 `invalid_invite` / `need_admin` / `tinc_not_found` / `unsafe_tinc_dir` / `already_joined` / `service_exists` / `no_tap` / `join_failed` / `service_failed`。
@@ -177,7 +190,7 @@
 - 流量趋势仅保存在后端进程内存中（最多 60 个点，约 4–5 分钟），重启后端或执行启停/重启操作后重新采样。
 - 网关 ping 结果默认缓存 30 秒（可在 `config.json` 中通过 `ping_interval_seconds` 调整，最小 5 秒）；缓存期间的网关可达性为最近一次实测结果。
 - 节点心跳首次检查在服务启动约 2 秒后执行，之后按周期运行；自动处理记录写入 `logs/actions.log`，最近一次自动处理详情显示在页面心跳卡片中；通过控制台手动停止的标记保存在 `logs/heartbeat-state.json`（仅保存网络名列表，不含敏感信息；手动停止或恢复时写入）。暂停刷新期间页面仅请求本机状态，不再调用 `tinc dump nodes/subnets/connections`，也不会因页面轮询触发新的网关 ping；后台心跳仍按周期（默认 5 分钟）探测主机连接。流量趋势与在线设备保持暂停前的数据，恢复或手动刷新后更新。
-- 源码版与独立 exe 版不能同时监听 8787 端口。
+- 源码版与独立 exe 版不能同时监听同一端口（默认 8787）。
 - 自动入网目前仅支持 Linux hub + root SSH、tinc 1.1pre 系列（支持 `invite`/`reload`）与 IPv4 `/24` 网络；hub 启用 `StrictSubnets`/`TunnelServer` 时不会自动改写或关闭其配置，而是提示由管理员人工配置 Subnet 后再入网。
 - 加入端要求管理员权限和已手动安装的 tinc + TAP 驱动；不会自动安装驱动、下载 tinc 或修改防火墙/公网端口。
 - 在 tinc 1.1pre18 兼容模式（`ExperimentalProtocol = no`）hub 上，只有新版 exe 生成的邀请包含新节点 RSA 密钥材料；旧版工具生成的邀请会被加入端以 `invalid_invite` 拒绝。若 hub 已存在同名但内容不同的 `invitation-accepted` 脚本，生成邀请会直接报错而不会覆盖。

@@ -22,6 +22,7 @@
   var LOG_OPEN_KEY = 'tinc-log-open';
   var ONBOARD_OPEN_KEY = 'tinc-onboard-open';
   var ERROR_RE = /error|fail|closed|timeout|reset|cannot|unable/i;
+  var settingsState = { busy: false, currentPort: 0, configuredPort: 0 };
   var state = {
     net: storageGet(NET_KEY) || DEFAULT_NET,
     busy: false,
@@ -778,6 +779,140 @@
     return merged;
   }
 
+  function urlForPort(port) {
+    var host = window.location.hostname || '127.0.0.1';
+    return window.location.protocol + '//' + host + ':' + port + '/';
+  }
+
+  function showSettingsBox(kind, text, showRestart) {
+    var box = $('settings-result');
+    box.className = 'result-box ' + (kind || 'warn');
+    $('settings-result-text').textContent = text;
+    var actions = $('settings-restart-actions');
+    if (showRestart) actions.classList.remove('hidden');
+    else actions.classList.add('hidden');
+  }
+
+  function hideSettingsBox() {
+    $('settings-result').classList.add('hidden');
+  }
+
+  function renderSettings(data) {
+    settingsState.currentPort = data.current_port || 0;
+    settingsState.configuredPort = data.configured_port || data.current_port || 0;
+    if (data.version) $('settings-version').textContent = 'v' + data.version;
+    $('settings-port').value = settingsState.configuredPort;
+    $('settings-current').textContent = '当前运行端口：' + settingsState.currentPort;
+    $('settings-note').textContent = '修改端口后需要重启控制台才能生效；当前访问地址：' + urlForPort(settingsState.currentPort);
+    if (data.restart_required) {
+      showSettingsBox('warn', '端口已保存为 ' + settingsState.configuredPort + '，需要重启控制台才能生效。新地址：' + urlForPort(settingsState.configuredPort), true);
+    } else {
+      hideSettingsBox();
+    }
+  }
+
+  function loadSettings() {
+    fetch('/api/settings', { cache: 'no-store' })
+      .then(function (res) { return res.ok ? res.json() : null; })
+      .then(function (data) { if (data && data.ok) renderSettings(data); })
+      .catch(function () {});
+  }
+
+  function saveSettings() {
+    if (settingsState.busy) return;
+    var raw = String($('settings-port').value || '').trim();
+    if (!/^[0-9]+$/.test(raw)) {
+      showSettingsBox('error', '端口必须是 1–65535 的整数', false);
+      return;
+    }
+    var port = parseInt(raw, 10);
+    if (port < 1 || port > 65535) {
+      showSettingsBox('error', '端口必须在 1–65535 之间', false);
+      return;
+    }
+    settingsState.busy = true;
+    $('settings-save').disabled = true;
+    fetch('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Tinc-Token': TOKEN },
+      body: JSON.stringify({ port: port })
+    })
+      .then(function (res) {
+        return res.json().catch(function () { return null; }).then(function (body) {
+          if (!res.ok || !body || !body.ok) throw new Error((body && body.message) || ('HTTP ' + res.status));
+          return body;
+        });
+      })
+      .then(function (body) {
+        settingsState.busy = false;
+        $('settings-save').disabled = false;
+        settingsState.currentPort = body.current_port || settingsState.currentPort;
+        settingsState.configuredPort = body.configured_port || port;
+        if (body.version) $('settings-version').textContent = 'v' + body.version;
+        $('settings-port').value = settingsState.configuredPort;
+        $('settings-current').textContent = '当前运行端口：' + settingsState.currentPort;
+        if (body.restart_required) {
+          $('settings-note').textContent = '已保存端口 ' + settingsState.configuredPort + '，重启控制台后生效。当前访问地址：' + urlForPort(settingsState.currentPort);
+          showSettingsBox('warn', '端口已保存为 ' + settingsState.configuredPort + '，需要重启控制台才能生效。新地址：' + urlForPort(settingsState.configuredPort), true);
+          showToast('端口已保存，需要重启后生效', 'info', 4000);
+        } else {
+          $('settings-note').textContent = '修改端口后需要重启控制台才能生效；当前访问地址：' + urlForPort(settingsState.currentPort);
+          showSettingsBox('ok', body.message || ('当前已使用端口 ' + settingsState.configuredPort), false);
+          showToast(body.message || '端口已保存', 'ok', 3500);
+        }
+        loadLogs();
+      })
+      .catch(function (err) {
+        settingsState.busy = false;
+        $('settings-save').disabled = false;
+        showSettingsBox('error', '保存失败：' + err.message, false);
+        showToast('保存端口失败：' + err.message, 'error', 6000);
+      });
+  }
+
+  function restartSettings() {
+    if (settingsState.busy) return;
+    settingsState.busy = true;
+    $('settings-save').disabled = true;
+    $('settings-restart').disabled = true;
+    $('settings-later').disabled = true;
+    clearTimeout(state.timer);
+    showSettingsBox('warn', '正在重启控制台，请稍候…', true);
+    showToast('正在重启控制台…', 'info', 0);
+    fetch('/api/settings/restart', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Tinc-Token': TOKEN },
+      body: '{}'
+    })
+      .then(function (res) {
+        return res.json().catch(function () { return null; }).then(function (body) {
+          if (!res.ok || !body || !body.ok) throw new Error((body && body.message) || ('HTTP ' + res.status));
+          return body;
+        });
+      })
+      .then(function (body) {
+        var target = body.url || urlForPort(body.current_port || settingsState.configuredPort);
+        showSettingsBox('ok', '重启成功，正在跳转到新地址：' + target, false);
+        showToast('重启成功，正在打开新地址…', 'ok', 3000);
+        setTimeout(function () { window.location.href = target; }, 700);
+      })
+      .catch(function (err) {
+        settingsState.busy = false;
+        $('settings-save').disabled = false;
+        $('settings-restart').disabled = false;
+        $('settings-later').disabled = false;
+        showSettingsBox('error', '重启失败：' + err.message + '（当前服务仍在运行）', true);
+        showToast('重启失败：' + err.message, 'error', 6000);
+        if (!state.paused) scheduleNext();
+      });
+  }
+
+  function laterSettings() {
+    hideSettingsBox();
+    $('settings-note').textContent = '端口已保存为 ' + settingsState.configuredPort + '，重启控制台后生效。当前访问地址：' + urlForPort(settingsState.currentPort);
+    showToast('已保存，稍后重启后生效', 'info', 3500);
+  }
+
   function loadLogs() {
     fetch('/api/logs', { cache: 'no-store' })
       .then(function (res) { return res.ok ? res.json() : null; })
@@ -788,7 +923,7 @@
           $('logs-list').innerHTML = '<li class="muted">暂无操作记录</li>';
           return;
         }
-        var labels = { start: '启动', stop: '停止', restart: '重启', invite: '生成凭证', join: '加入 VPN', heartbeat: '节点心跳' };
+        var labels = { start: '启动', stop: '停止', restart: '重启', invite: '生成凭证', join: '加入 VPN', heartbeat: '节点心跳', settings: '控制台设置' };
         var html = '';
         logs.forEach(function (l) {
           html += '<li class="log-item ' + (l.ok ? 'ok' : 'bad') + '">' +
@@ -919,6 +1054,12 @@
     $('pause-btn').addEventListener('click', togglePause);
     $('export-btn').addEventListener('click', exportStatus);
     $('refresh-btn').addEventListener('click', function () { fetchStatus(false); loadLogs(); });
+    $('settings-save').addEventListener('click', saveSettings);
+    $('settings-restart').addEventListener('click', restartSettings);
+    $('settings-later').addEventListener('click', laterSettings);
+    $('settings-port').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); saveSettings(); }
+    });
 
     $('device-search').addEventListener('input', function () {
       state.deviceQuery = this.value;
@@ -973,6 +1114,7 @@
 
     fetchStatus(false);
     loadLogs();
+    loadSettings();
   }
 
   window.TincApp = {

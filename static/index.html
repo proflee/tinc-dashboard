@@ -328,9 +328,29 @@
       <div class="card-head"><h2>控制台操作记录</h2><span class="pill muted-pill">仅本机</span></div>
       <ul id="logs-list" class="log-list"><li class="muted">暂无操作记录</li></ul>
     </article>
+
+    <article class="card span-12" id="settings-card">
+      <div class="card-head">
+        <h2>控制台访问设置</h2>
+        <span class="pill muted-pill" id="settings-version">v—</span>
+      </div>
+      <div class="settings-row">
+        <label class="field"><span>网页端口（仅本机 127.0.0.1，1–65535）</span><input id="settings-port" class="input" type="number" min="1" max="65535" step="1" inputmode="numeric" autocomplete="off"></label>
+        <button id="settings-save" class="btn btn-primary" type="button">保存端口</button>
+        <span id="settings-current" class="muted small"></span>
+      </div>
+      <div id="settings-note" class="inline-note">修改端口后需要重启控制台才能生效；保存前会先检查新端口是否可用。</div>
+      <div id="settings-result" class="result-box warn hidden" role="status">
+        <div id="settings-result-text" class="result-msg"></div>
+        <div id="settings-restart-actions" class="form-actions hidden">
+          <button id="settings-restart" class="btn btn-primary btn-sm" type="button">立即重启生效</button>
+          <button id="settings-later" class="btn btn-ghost btn-sm" type="button">稍后</button>
+        </div>
+      </div>
+    </article>
   </main>
 
-  <footer class="footer">仅监听 127.0.0.1 · 控制操作需要管理员后端与页面令牌</footer>
+  <footer class="footer">TincDashboard v__APP_VERSION__ · 仅监听 127.0.0.1 · 控制操作需要管理员后端与页面令牌</footer>
 </div>
 </body>
 </html>

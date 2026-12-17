@@ -474,6 +474,9 @@ html, body {
 .toast.info { background: #334155; }
 
 .footer { margin-top: 18px; text-align: center; color: var(--footer); font-size: 12px; }
+.settings-row { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.settings-row .field { flex: 0 1 320px; }
+.settings-row .input { width: 100%; min-width: 0; flex: none; }
 
 /* ---------- 节点入网 ---------- */
 .warn-text { color: var(--amber); font-weight: 600; }

@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Local-only web dashboard for tinc on Windows (bound to 127.0.0.1)."""
 import ctypes
+import http.client
 import ipaddress
 import json
 import os
@@ -19,6 +20,8 @@ from collector import (APP_DIR, CONFIG_PATH, DATA_DIR, RESOURCE_DIR, load_config
                        collect_status, collect_local_status, clear_tinc_cache)
 from control import perform_action, is_admin, ACTION_LOCK
 from heartbeat import HeartbeatMonitor
+from appsettings import (APP_VERSION, DEFAULT_PORT, configured_port, port_available,
+                         save_config_port, validate_port)
 
 
 def _elevate_if_needed():
@@ -44,7 +47,7 @@ if __name__ == '__main__':
 EXTERNAL_CONFIG_EXISTED = os.path.isfile(CONFIG_PATH)
 CONFIG = load_config()
 HOST = str(CONFIG.get('host', '127.0.0.1'))
-PORT = int(CONFIG.get('port', 8787))
+PORT = configured_port(CONFIG, DEFAULT_PORT)
 TOKEN = secrets.token_urlsafe(24)
 ALLOWED_ORIGINS = {'http://127.0.0.1:%d' % PORT, 'http://localhost:%d' % PORT}
 def _is_loopback_host(host):
@@ -89,6 +92,8 @@ _cache_lock = threading.Lock()
 CACHE_TTL = 1.0
 _onboard_lock = threading.Lock()
 _log_lock = threading.Lock()
+_settings_lock = threading.Lock()
+_HTTP_SERVER = None
 
 
 def _redact_error(value, limit=600):
@@ -105,6 +110,139 @@ def reload_config():
     with _cache_lock:
         _cache.clear()
     clear_tinc_cache()
+
+
+def _url_for_port(port):
+    h = str(HOST or '127.0.0.1').strip()
+    if h in ('', '0.0.0.0', 'localhost'):
+        h = '127.0.0.1'
+    elif ':' in h and not h.startswith('['):
+        h = '[%s]' % h
+    return 'http://%s:%d/' % (h, int(port))
+
+
+def _settings_payload(changed=None, message=''):
+    configured = configured_port(CONFIG, PORT)
+    payload = {
+        'ok': True,
+        'version': APP_VERSION,
+        'current_port': PORT,
+        'configured_port': configured,
+        'current_url': _url_for_port(PORT),
+        'url': _url_for_port(configured),
+        'restart_required': configured != PORT,
+        'restart_supported': True,
+    }
+    if changed is not None:
+        payload['changed'] = bool(changed)
+    if message:
+        payload['message'] = message
+    return payload
+
+
+def _spawn_new_server():
+    if getattr(sys, 'frozen', False):
+        args = [a for a in sys.argv[1:] if a not in ('--elevated', '--no-open')]
+        cmd = [sys.executable] + args + ['--no-open']
+    else:
+        cmd = [sys.executable, os.path.abspath(__file__)]
+    os.makedirs(LOG_DIR, exist_ok=True)
+    out_fp = open(os.path.join(LOG_DIR, 'server.out.log'), 'ab')
+    err_fp = open(os.path.join(LOG_DIR, 'server.err.log'), 'ab')
+    flags = 0
+    if os.name == 'nt':
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+    env = None
+    if getattr(sys, 'frozen', False):
+        # Start a fresh bootloader/extraction instead of inheriting this process's _MEI environment.
+        env = os.environ.copy()
+        env['PYINSTALLER_RESET_ENVIRONMENT'] = '1'
+    try:
+        proc = subprocess.Popen(
+            cmd, cwd=APP_DIR, stdin=subprocess.DEVNULL, stdout=out_fp, stderr=err_fp,
+            creationflags=flags, close_fds=True, env=env)
+    finally:
+        out_fp.close()
+        err_fp.close()
+    try:
+        with open(os.path.join(LOG_DIR, 'server.pid'), 'w', encoding='ascii') as f:
+            f.write(str(proc.pid))
+    except Exception:
+        pass
+    return proc
+
+
+def _probe_new_server(port):
+    h = str(HOST or '127.0.0.1').strip()
+    if h.startswith('[') and h.endswith(']'):
+        h = h[1:-1]
+    if h in ('', 'localhost'):
+        h = '127.0.0.1'
+    conn = None
+    try:
+        conn = http.client.HTTPConnection(h, int(port), timeout=1.2)
+        conn.request('GET', '/api/settings')
+        resp = conn.getresponse()
+        raw = resp.read()
+        if resp.status != 200:
+            return False
+        data = json.loads(raw.decode('utf-8'))
+        return bool(data.get('ok')) and int(data.get('current_port', -1)) == int(port)
+    except Exception:
+        return False
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def _wait_for_new_server(port, proc=None, timeout=20.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if proc is not None and proc.poll() is not None:
+            return False
+        if _probe_new_server(port):
+            return True
+        time.sleep(0.25)
+    return False
+
+
+def _kill_spawned(proc):
+    if proc is None:
+        return
+    try:
+        if proc.poll() is None:
+            subprocess.run(['taskkill', '/PID', str(proc.pid), '/T', '/F'],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+    except Exception:
+        pass
+    try:
+        if proc.poll() is None:
+            proc.kill()
+    except Exception:
+        pass
+
+
+def _schedule_self_shutdown():
+    def _stop():
+        srv = _HTTP_SERVER
+        if srv is not None:
+            try:
+                srv.shutdown()
+            except Exception:
+                pass
+        else:
+            os._exit(0)
+    timer = threading.Timer(0.7, _stop)
+    timer.daemon = True
+    timer.start()
+    def _hard_exit():
+        os._exit(0)
+    guard = threading.Timer(4.0, _hard_exit)
+    guard.daemon = True
+    guard.start()
 
 
 def get_status(net_id, local=False):
@@ -166,7 +304,7 @@ HEARTBEAT = HeartbeatMonitor(
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = 'TincDashboard/1.2'
+    server_version = 'TincDashboard/' + APP_VERSION
     timeout = 30
 
     def _host_ok(self):
@@ -218,6 +356,7 @@ class Handler(BaseHTTPRequestHandler):
                 html = html.replace('__TOKEN__', TOKEN)
                 html = html.replace('__REFRESH_MS__', str(int(CONFIG.get('refresh_interval_ms', 3000))))
                 html = html.replace('__DEFAULT_NET__', str(CONFIG.get('default_net', 'example_vpn')))
+                html = html.replace('__APP_VERSION__', APP_VERSION)
                 self._send(200, html, 'text/html; charset=utf-8')
             except Exception as exc:
                 self._send(500, 'template error: %s' % exc, 'text/plain; charset=utf-8')
@@ -280,6 +419,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, {'logs': read_logs()})
             return
 
+        if path == '/api/settings':
+            self._send_json(200, _settings_payload())
+            return
+
         if path == '/api/onboard/info':
             try:
                 import onboard
@@ -307,7 +450,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
-        if path not in ('/api/control', '/api/onboard/invite', '/api/onboard/join'):
+        if path not in ('/api/control', '/api/onboard/invite', '/api/onboard/join', '/api/settings', '/api/settings/restart'):
             self._send_json(404, {'ok': False, 'message': 'not found'})
             return
 
@@ -326,7 +469,7 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             length = int(self.headers.get('Content-Length', '0') or 0)
-            limit = 4096 if path == '/api/control' else MAX_POST_LEN
+            limit = 4096 if path in ('/api/control', '/api/settings', '/api/settings/restart') else MAX_POST_LEN
             if length <= 0 or length > limit:
                 raise ValueError('bad length')
             body = self.rfile.read(length).decode('utf-8')
@@ -339,6 +482,10 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == '/api/control':
             self._handle_control(req)
+        elif path == '/api/settings':
+            self._handle_settings(req)
+        elif path == '/api/settings/restart':
+            self._handle_restart(req)
         elif path == '/api/onboard/invite':
             self._handle_invite(req)
         else:
@@ -375,6 +522,79 @@ class Handler(BaseHTTPRequestHandler):
             _cache.pop((net, True), None)
         clear_tinc_cache()
         self._send_json(200, result)
+
+    def _handle_settings(self, req):
+        try:
+            new_port = validate_port(req.get('port'))
+        except ValueError as exc:
+            self._send_json(400, {'ok': False, 'message': str(exc)})
+            return
+        current_port = PORT
+        configured = configured_port(CONFIG, current_port)
+        if new_port == configured:
+            self._send_json(200, _settings_payload(False, '端口未变化'))
+            return
+        if new_port != current_port:
+            ok, _reason = port_available(HOST, new_port)
+            if not ok:
+                self._send_json(400, {'ok': False, 'message': '端口 %d 已被占用或不可用，请换一个端口' % new_port})
+                return
+        try:
+            with _settings_lock:
+                save_config_port(CONFIG_PATH, CONFIG, new_port)
+                reload_config()
+        except Exception as exc:
+            self._send_json(500, {'ok': False, 'message': '保存端口失败：' + _redact_error(exc, 200)})
+            return
+        restart_required = new_port != current_port
+        msg = '端口已保存为 %d%s' % (new_port, '，重启控制台后生效' if restart_required else '')
+        append_log({
+            'time': time.strftime('%Y-%m-%d %H:%M:%S'),
+            'net': '',
+            'action': 'settings',
+            'ok': True,
+            'message': msg,
+        })
+        self._send_json(200, _settings_payload(True, msg))
+
+    def _handle_restart(self, req):
+        configured = configured_port(CONFIG, PORT)
+        if configured == PORT:
+            self._send_json(200, _settings_payload(False, '当前已使用端口 %d，无需重启' % PORT))
+            return
+        ok, _reason = port_available(HOST, configured)
+        if not ok:
+            self._send_json(409, {'ok': False, 'message': '端口 %d 已被占用或不可用，无法重启' % configured})
+            return
+        try:
+            proc = _spawn_new_server()
+        except Exception as exc:
+            self._send_json(500, {'ok': False, 'message': '启动新进程失败：' + _redact_error(exc, 200)})
+            return
+        if not _wait_for_new_server(configured, proc, timeout=20.0):
+            _kill_spawned(proc)
+            self._send_json(500, {'ok': False, 'message': '新端口 %d 启动失败或超时，当前服务仍在端口 %d 运行' % (configured, PORT)})
+            return
+        msg = '控制台已在端口 %d 重启' % configured
+        append_log({
+            'time': time.strftime('%Y-%m-%d %H:%M:%S'),
+            'net': '',
+            'action': 'settings',
+            'ok': True,
+            'message': msg,
+        })
+        self._send_json(200, {
+            'ok': True,
+            'changed': True,
+            'version': APP_VERSION,
+            'current_port': configured,
+            'configured_port': configured,
+            'current_url': _url_for_port(configured),
+            'url': _url_for_port(configured),
+            'restart_required': False,
+            'message': msg,
+        })
+        _schedule_self_shutdown()
 
     def _handle_invite(self, req):
         try:
@@ -445,6 +665,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    global _HTTP_SERVER
     if not _is_loopback_host(HOST):
         sys.stdout.write('refusing to bind non-loopback address %s: dashboard must listen on 127.0.0.1 only\n' % HOST)
         sys.stdout.flush()
@@ -452,6 +673,7 @@ def main():
     os.makedirs(LOG_DIR, exist_ok=True)
     try:
         server = ThreadingHTTPServer((HOST, PORT), Handler)
+        _HTTP_SERVER = server
     except OSError as exc:
         sys.stdout.write('failed to bind %s:%d: %s\n' % (HOST, PORT, exc))
         sys.stdout.flush()
@@ -460,8 +682,7 @@ def main():
     sys.stdout.write('tinc dashboard listening on http://%s:%d (admin=%s)\n' % (HOST, PORT, is_admin()))
     sys.stdout.flush()
     if getattr(sys, 'frozen', False) and '--no-open' not in sys.argv:
-        browser_host = HOST if HOST in ('127.0.0.1', 'localhost') else '127.0.0.1'
-        url = 'http://%s:%d/' % (browser_host, PORT)
+        url = _url_for_port(PORT)
         timer = threading.Timer(0.6, lambda: webbrowser.open(url))
         timer.daemon = True
         timer.start()
@@ -473,6 +694,7 @@ def main():
     finally:
         HEARTBEAT.stop()
         server.server_close()
+        _HTTP_SERVER = None
 
 
 if __name__ == '__main__':

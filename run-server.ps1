@@ -4,6 +4,16 @@ $server = Join-Path $dir 'server.py'
 $logs = Join-Path $dir 'logs'
 New-Item -ItemType Directory -Path $logs -Force | Out-Null
 $port = 8787
+$cfgPath = Join-Path $dir 'config.json'
+if (Test-Path -LiteralPath $cfgPath) {
+  try {
+    $cfg = Get-Content -LiteralPath $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($cfg.port) {
+      $candidate = [int]$cfg.port
+      if ($candidate -ge 1 -and $candidate -le 65535) { $port = $candidate }
+    }
+  } catch {}
+}
 $url = 'http://127.0.0.1:' + $port + '/api/logs'
 try {
   $probe = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 2
