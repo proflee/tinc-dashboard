@@ -4,13 +4,21 @@
 [![platform](https://img.shields.io/badge/platform-Windows-0078D6)](#快速开始)
 [![local-only](https://img.shields.io/badge/listen-127.0.0.1%20only-2ea043)](#安全说明)
 
+> **核心便利：两步入网 —— 生成邀请码 → 新设备加入。**
+> 在控制台点一下“生成入网凭证”，把一次性入网链接粘贴到新设备并点“在这台电脑加入 VPN”，节点、IP、密钥、hosts、配置、服务和目录权限全部自动完成，不用手工改配置或拷贝私钥。
+
 一个只监听 `127.0.0.1`（端口可配置，默认 8787）的本地网页仪表盘，用于查看当前配置的 tinc 网络（如 `example_vpn`）的运行状态、路由/网关健康、在线设备与连接握手、流量趋势和日志，启停 Windows 服务 `tinc.<net>`，并支持在控制台通过 SSH 登录 Linux hub 生成一次性入网凭证，以及在本机使用该凭证加入 tinc VPN。
 
-**English overview:** tinc控制台win版 (tinc dashboard for Windows) is a local-only web GUI for the tinc VPN daemon on Windows. It monitors the Windows service, TAP adapter, routes, gateway health, online nodes, handshakes, traffic and logs; starts, stops and restarts `tinc.<net>` services; generates one-time invite URLs via SSH and joins another Windows PC with a single invitation; and lets you change the dashboard port in the browser with one-click restart.
+**English overview:** tinc控制台win版 (tinc dashboard for Windows) is a local-only web GUI for the tinc VPN daemon on Windows. **Two-step onboarding: generate an invite code → join a new device.** It also monitors the Windows service, TAP adapter, routes, gateway health, online nodes, handshakes, traffic and logs; starts, stops and restarts `tinc.<net>` services; and lets you change the dashboard port in the browser with one-click restart.
 
-**关键词 / Keywords：** tinc 控制台、tinc控制台win版、tinc dashboard、tinc GUI、tinc 图形界面、tinc Windows 面板、tinc VPN 管理、tinc 邀请码、tinc invite、一键入网、tinc 1.1pre、TAP-Windows、节点心跳、流量监控、Windows 服务管理、本地 Web 面板。
+**关键词 / Keywords：** tinc 控制台、tinc控制台win版、tinc dashboard、tinc GUI、tinc 图形界面、tinc Windows 面板、tinc VPN 管理、tinc 邀请码、tinc invite、两步入网、生成邀请码、新设备加入、一键入网、tinc 1.1pre、TAP-Windows、节点心跳、流量监控、Windows 服务管理、本地 Web 面板。
 
 它要解决的核心问题很简单：**以前给 tinc 加一台设备，要在 hub 和 Windows 上手工折腾配置、密钥和 IP；现在只需要一个邀请码。** 在能 SSH 登录 hub 的电脑上点一下“生成入网凭证”，把得到的一次性入网链接带到已安装 tinc 与 TAP 驱动的 Windows 电脑上粘贴、点击加入，节点名、IP、密钥、hosts、配置、服务以及目录权限都由工具自动处理。
+
+## 两步入网：生成邀请码 → 新设备加入
+
+1. **生成邀请码**：在能 SSH 登录 hub 的电脑上打开控制台，展开“节点入网 → 生成入网凭证”，填写 hub 地址与 SSH 凭据，一键生成一次性入网 URL；节点名与 IP 可留空自动分配。
+2. **新设备加入**：在另一台已安装 tinc 与 TAP 驱动的 Windows 上打开控制台，在“节点入网 → 在这台电脑加入 VPN”粘贴链接并点击加入，程序会自动完成 `tinc join`、配置与密钥写入、服务注册和目录权限收紧。
 
 ## 为什么做这个工具：从手工配置到一个邀请码
 
